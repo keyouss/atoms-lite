@@ -1,0 +1,82 @@
+.version-history {
+  min-width: 0;
+  padding: 1.25rem;
+  border: 1px solid var(--line);
+  border-radius: 0.75rem;
+  background: var(--surface);
+}
+
+.version-history h3 {
+  margin: 0 0 0.75rem;
+}
+
+.version-list {
+  display: grid;
+  gap: 0.6rem;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.version-entry {
+  min-width: 0;
+  padding: 0.85rem;
+  border: 1px solid var(--line);
+  border-radius: 0.55rem;
+}
+
+.version-entry-heading,
+.version-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.55rem;
+}
+
+.version-entry-heading time {
+  color: var(--text-muted);
+  font-size: 0.85rem;
+}
+
+.version-current {
+  color: var(--accent);
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.version-entry p {
+  margin: 0.5rem 0 0.75rem;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.restore-confirmation,
+.version-inspection {
+  margin-top: 0.75rem;
+  padding-top: 0.65rem;
+  border-top: 1px solid var(--line);
+}
+
+.version-inspection {
+  display: grid;
+  gap: 0.45rem;
+}
+
+.version-inspection select {
+  width: min(100%, 20rem);
+  border: 1px solid var(--line);
+  border-radius: 0.45rem;
+  padding: 0.4rem 0.55rem;
+  background: var(--surface);
+  color: inherit;
+  font: inherit;
+}
+
+.version-inspection pre {
+  max-height: 22rem;
+  overflow: auto;
+  margin: 0;
+  padding: 0.75rem;
+  border-radius: 0.45rem;
+  background: #f7f7fa;
+}

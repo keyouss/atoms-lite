@@ -1,0 +1,12 @@
+.env
+.env.*
+!.env.example
+.venv/
+.vercel/
+.phase0-tools/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+node_modules/
+frontend/dist/
+*.egg-info/

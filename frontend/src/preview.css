@@ -1,0 +1,86 @@
+.project-preview {
+  min-width: 0;
+}
+
+.preview-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .6rem;
+  margin-block: .75rem;
+  color: var(--text-muted, #606075);
+  font-size: .875rem;
+}
+
+.preview-runtime {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid var(--line, #e1e1eb);
+  border-radius: .7rem;
+  background: var(--surface, #fff);
+}
+
+.preview-frame {
+  display: block;
+  width: 100%;
+  height: clamp(25rem, 64vh, 45rem);
+  border: 0;
+}
+
+.preview-loading,
+.preview-runtime .preview-error {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  overflow: auto;
+}
+
+.preview-loading {
+  display: grid;
+  place-items: center;
+  background: var(--surface, #fff);
+  color: var(--text-muted, #606075);
+}
+
+.preview-error {
+  padding: 1rem;
+  background: #fff5f5;
+  color: #9e2626;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.preview-files {
+  margin-top: .85rem;
+  font-size: .875rem;
+}
+
+.preview-files summary {
+  width: fit-content;
+  cursor: pointer;
+}
+
+.preview-files label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .55rem;
+  margin-block: .65rem;
+}
+
+.preview-files select {
+  max-width: 100%;
+  padding: .35rem;
+  font: inherit;
+}
+
+.preview-files pre {
+  max-height: 20rem;
+  padding: .8rem;
+  margin: 0;
+  overflow: auto;
+  border: 1px solid var(--line, #e1e1eb);
+  border-radius: .45rem;
+  background: #f7f7fa;
+}

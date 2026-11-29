@@ -1,0 +1,320 @@
+:root {
+  font-family: "Segoe UI", system-ui, sans-serif;
+  color: #191926;
+  background: #f7f7fa;
+  font-synthesis: none;
+  --surface: #fff;
+  --line: #e1e1eb;
+  --text-muted: #606075;
+  --accent: #463ba2;
+  --accent-bg: #eeebfb;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  min-width: 300px;
+  margin: 0;
+}
+
+button,
+input,
+textarea {
+  font: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+button:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.workspace {
+  min-height: 100vh;
+  display: grid;
+  grid-template-columns: 17rem minmax(0, 1fr);
+}
+
+.project-sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+  min-width: 0;
+  padding: 1.25rem;
+  border-right: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.sidebar-header,
+.workspace-header {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.sidebar-header h1 {
+  font-size: 1.1rem;
+  margin: 0;
+}
+
+.brand-mark {
+  display: grid;
+  place-items: center;
+  width: 2.1rem;
+  height: 2.1rem;
+  border-radius: 0.55rem;
+  color: white;
+  background: var(--accent);
+  font-weight: 700;
+}
+
+.project-controls h2 {
+  margin: 0 0 0.7rem;
+  font-size: 0.95rem;
+}
+
+.name-form {
+  display: grid;
+  gap: 0.55rem;
+}
+
+.name-form label {
+  min-width: 0;
+}
+
+.name-form label span {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.name-form input,
+.primary-button,
+.secondary-button,
+.project-button {
+  padding: 0.55rem 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 0.45rem;
+}
+
+.name-form input {
+  width: 100%;
+  background: var(--surface);
+}
+
+.primary-button {
+  color: white;
+  background: var(--accent);
+  border-color: var(--accent);
+  font-weight: 600;
+}
+
+.secondary-button,
+.project-button {
+  color: inherit;
+  background: var(--surface);
+}
+
+.project-nav ul {
+  display: grid;
+  gap: 0.35rem;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.project-nav p,
+.workspace-placeholder p {
+  color: var(--text-muted);
+}
+
+.project-button {
+  width: 100%;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.project-button[aria-current="true"] {
+  border-color: #c7bdef;
+  color: var(--accent);
+  background: var(--accent-bg);
+  opacity: 1;
+}
+
+.workspace-main {
+  padding: 1.5rem 2rem;
+}
+
+.workspace-header {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  padding-bottom: 1rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.workspace-header h2 {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.workspace-placeholder {
+  margin-top: 1.25rem;
+  padding: 1.5rem;
+  border: 1px solid var(--line);
+  border-radius: 0.75rem;
+  background: var(--surface);
+}
+
+.workspace-placeholder h3 {
+  margin: 0;
+}
+
+.workspace-placeholder p {
+  margin: 0.6rem 0 0;
+}
+
+.workspace-error {
+  padding: 0.75rem;
+  border-radius: 0.45rem;
+  background: #fbecec;
+  color: #882525;
+}
+
+.rename-controls,
+.rename-controls .name-form {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.rename-controls {
+  margin-top: 1rem;
+}
+
+.connection-checks {
+  margin-top: auto;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--line);
+  color: var(--text-muted);
+  font-size: 0.85rem;
+}
+
+.connection-checks summary {
+  cursor: pointer;
+}
+
+.connection-checks button {
+  margin-top: 0.65rem;
+}
+
+.connection-checks dt {
+  font-weight: 600;
+}
+
+.connection-checks dd {
+  margin: 0 0 0.5rem;
+}
+
+.project-workspace {
+  display: grid;
+  grid-template-columns: minmax(15rem, 1fr) minmax(0, 1.4fr);
+  gap: 1rem;
+  align-items: start;
+  margin-top: 1.25rem;
+}
+
+.conversation-panel,
+.preview-panel {
+  min-width: 0;
+  padding: 1.25rem;
+  border: 1px solid var(--line);
+  border-radius: 0.75rem;
+  background: var(--surface);
+}
+
+.conversation-panel h3,
+.preview-panel h3 {
+  margin: 0 0 0.75rem;
+}
+
+.message-list {
+  display: grid;
+  gap: 0.65rem;
+  max-height: 26rem;
+  overflow: auto;
+  padding: 0;
+  list-style: none;
+}
+
+.message-list li {
+  padding: 0.7rem 0.8rem;
+  border: 1px solid var(--line);
+  border-radius: 0.45rem;
+}
+
+.message-list p {
+  margin: 0.35rem 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.run-stage {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.prompt-form {
+  display: grid;
+  gap: 0.55rem;
+  margin-top: 1rem;
+}
+
+.prompt-form label {
+  font-weight: 600;
+}
+
+.prompt-form textarea {
+  width: 100%;
+  min-width: 0;
+  padding: 0.6rem 0.75rem;
+  resize: vertical;
+  border: 1px solid var(--line);
+  border-radius: 0.45rem;
+}
+
+@media (max-width: 1040px) {
+  .project-workspace {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 700px) {
+  .workspace {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .project-sidebar {
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .workspace-main {
+    padding: 1rem 1.25rem;
+  }
+}
