@@ -1,7 +1,9 @@
 import asyncio
 import json
 import os
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from typing import Literal, TypedDict
 
 import httpx
@@ -39,10 +41,6 @@ def _generation_messages(
     current_files: Mapping[str, str] | None,
     conversation: Sequence[ChatMessage],
 ) -> list[dict[str, str]]:
-    history = [
-        {"role": item["role"], "content": item["content"][:MAX_HISTORY_MESSAGE_CHARS]}
-        for item in conversation[-MAX_HISTORY_MESSAGES:]
-    ]
     request: dict[str, object] = {
         "mode": "create" if current_files is None else "modify",
         "request": user_message,
@@ -51,8 +49,15 @@ def _generation_messages(
         request["current_files"] = dict(current_files)
     return [
         {"role": "system", "content": SYSTEM_PROMPT},
-        *history,
+        *bounded_history(conversation),
         {"role": "user", "content": json.dumps(request, ensure_ascii=False)},
+    ]
+
+
+def bounded_history(conversation: Sequence[ChatMessage]) -> list[dict[str, str]]:
+    return [
+        {"role": item["role"], "content": item["content"][:MAX_HISTORY_MESSAGE_CHARS]}
+        for item in conversation[-MAX_HISTORY_MESSAGES:]
     ]
 
 
@@ -113,14 +118,15 @@ async def _completion(
 def _message_text(result: dict) -> str:
     try:
         choice = result["choices"][0]
-        message = choice["message"]["content"]
     except (IndexError, KeyError, TypeError):
-        message = None
-    if not isinstance(message, str) or not message.strip():
+        choice = None
+    if isinstance(choice, dict) and choice.get("finish_reason") == "length":
+        raise GenerationError("generation_output_limit", "The model output reached the token limit. Try a smaller change.")
+    message = choice.get("message") if isinstance(choice, dict) else None
+    content = message.get("content") if isinstance(message, dict) else None
+    if not isinstance(content, str) or not content.strip():
         raise GenerationError("generation_invalid_json", "The model did not return a JSON answer.")
-    if choice.get("finish_reason") == "length":
-        raise GenerationError("generation_invalid_json", "The model output reached the token limit.")
-    return message
+    return content
 
 
 def _usage(result: dict) -> dict[str, int] | None:
@@ -135,9 +141,36 @@ def _usage(result: dict) -> dict[str, int] | None:
     return None
 
 
-async def _generate(
-    messages: list[dict[str, str]], on_stage: Callable[[Stage], None] | None
-) -> GeneratedApp:
+@dataclass(frozen=True)
+class ProviderExchange:
+    model: str
+    endpoint: httpx.URL
+    client: httpx.AsyncClient
+    max_tokens: int
+
+    async def complete(
+        self, messages: list[dict[str, str]], *, limit: int | None = None, structured: bool = False,
+    ) -> dict:
+        payload: dict[str, object] = {
+            "model": self.model,
+            "messages": messages,
+            "max_tokens": min(self.max_tokens, limit) if limit else self.max_tokens,
+            "response_format": {"type": "json_object"},
+        }
+        # DeepSeek counts its default reasoning toward the same budget as the structured answer.
+        if structured and self.endpoint.host == "api.deepseek.com":
+            payload["thinking"] = {"type": "disabled"}
+        return await _completion(self.client, self.endpoint, payload)
+
+    async def complete_json(
+        self, messages: list[dict[str, str]], *, limit: int | None = None,
+    ) -> tuple[str, dict[str, int] | None]:
+        result = await self.complete(messages, limit=limit, structured=True)
+        return _message_text(result), _usage(result)
+
+
+@asynccontextmanager
+async def provider_exchange() -> AsyncIterator[ProviderExchange]:
     api_key = os.environ.get("LLM_API_KEY", "").strip()
     model = os.environ.get("LLM_MODEL", "").strip()
     base_url = os.environ.get("LLM_BASE_URL", "").strip()
@@ -156,43 +189,43 @@ async def _generate(
     except (ValueError, httpx.InvalidURL):
         raise GenerationError("provider_not_configured", "The model provider configuration is invalid.") from None
 
-    payload: dict[str, object] = {
-        "model": model,
-        "messages": messages,
-        "max_tokens": max_tokens,
-        "response_format": {"type": "json_object"},
-    }
     try:
         async with asyncio.timeout(timeout), httpx.AsyncClient(
             headers={"Authorization": f"Bearer {api_key}"},
             timeout=httpx.Timeout(timeout, connect=min(timeout, 10)),
             follow_redirects=False,
         ) as client:
-            for attempt in range(2):
-                if on_stage is not None:
-                    on_stage("generating")
-                result = await _completion(client, endpoint, payload)
-                if on_stage is not None:
-                    on_stage("validating")
-                try:
-                    generated = parse_generated_output(_message_text(result))
-                except GenerationError:
-                    if attempt == 1:
-                        raise
-                    messages.append({
-                        "role": "user",
-                        "content": "Try again from the original request. Return only a valid JSON object "
-                                   "with the complete file map, including /App.tsx. Follow the file limits.",
-                    })
-                else:
-                    generated._model_name = model
-                    generated._token_usage = _usage(result)
-                    return generated
+            yield ProviderExchange(model, endpoint, client, max_tokens)
     except (TimeoutError, httpx.TimeoutException):
         raise GenerationError("provider_timeout", "The model provider did not respond in time.") from None
     except httpx.HTTPError:
         raise GenerationError("provider_error", "Could not contact the model provider.") from None
 
+
+async def _generate(
+    messages: list[dict[str, str]], on_stage: Callable[[Stage], None] | None
+) -> GeneratedApp:
+    async with provider_exchange() as exchange:
+        for attempt in range(2):
+            if on_stage is not None:
+                on_stage("generating")
+            result = await exchange.complete(messages)
+            if on_stage is not None:
+                on_stage("validating")
+            try:
+                generated = parse_generated_output(_message_text(result))
+            except GenerationError:
+                if attempt == 1:
+                    raise
+                messages.append({
+                    "role": "user",
+                    "content": "Try again from the original request. Return only a valid JSON object "
+                               "with the complete file map, including /App.tsx. Follow the file limits.",
+                })
+            else:
+                generated._model_name = exchange.model
+                generated._token_usage = _usage(result)
+                return generated
     raise RuntimeError("Generation ended without an outcome.")
 
 

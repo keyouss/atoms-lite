@@ -62,6 +62,19 @@ Index(
     postgresql_where=generation_runs.c.finished_at.is_(None),
 )
 
+generation_candidates = Table(
+    "generation_candidates",
+    metadata,
+    Column("run_id", Uuid, ForeignKey("generation_runs.id"), primary_key=True),
+    Column("id", Uuid, nullable=False),
+    Column("base_version_id", Uuid, ForeignKey("project_versions.id")),
+    Column("files", JSONB, nullable=False),
+    Column("summary", Text, nullable=False),
+    Column("notes", JSONB, nullable=False),
+    Column("diagnostic", JSONB),
+    Column("repair_count", Integer, nullable=False, server_default=text("0")),
+)
+
 messages = Table(
     "messages",
     metadata,

@@ -1,6 +1,6 @@
 # Technical Specification — Atoms Lite
 
-- Status: Draft implementation contract
+- Status: Workspace 2.0 implemented locally. The deployment gate is open.
 - Architecture: React/Vite + FastAPI/Vercel Functions + Neon PostgreSQL + Sandpack
 - Important: Codex must verify current Vercel Python runtime behavior and deployed streaming before committing to implementation details.
 
@@ -51,8 +51,8 @@ Suggested logical modules (adjust to existing repository conventions):
 - `projects`: project list, create/open/rename.
 - `chat`: messages, prompt composer, activity timeline.
 - `preview`: Sandpack wrapper, preview status, runtime errors.
-- `files`: file tree and read-only file viewer.
-- `versions`: version list, restore confirmation.
+- `files`: hierarchical file tree, editable Monaco, draft compilation, and versioned save.
+- `versions`: version list, file Diff against the current snapshot, restore confirmation, and ZIP export.
 - `api`: typed HTTP/SSE client.
 - `state`: client state and query/cache handling.
 
@@ -78,6 +78,14 @@ Suggested logical modules:
 Do not over-engineer into microservices, queues, or multiple agents for this take-home.
 
 ## 5. Agent generation contract
+
+The Workspace 2.0 client sets `workspace: true` and passes `base_version_id`. The server lists actual files and sends the provider the prompt, bounded conversation context, and path list. The first response contains `goal`, `steps`, and up to 12 existing `read_files` paths. After validated reads, the second response contains `summary`, optional `notes`, and `operations` with `tool`, `path`, and fields appropriate to the operation. Create and update carry `content`. Rename carries `new_path`. Delete carries the path only. The server applies each batch to a copy of the working files and validates the resulting snapshot. The published activity records actual reads and applied operations.
+
+Structured workspace requests use the provider's JSON response mode. For `api.deepseek.com`, thinking is disabled on these requests so reasoning does not consume the structured completion budget. [DeepSeek chat completions](https://api-docs.deepseek.com/api/create-chat-completion/)
+
+When files change, the run reaches `awaiting_preview`. The workspace loads the persisted candidate and sends an outcome tied to its ID. A positive browser observation advances the version. A compile or runtime diagnostic can trigger `repairing` with a new candidate ID. The limit is three repair attempts per run. A preview transport error terminates the run without a code repair. Manual repair can submit the current draft and its diagnostic or run against a previously failed candidate tied to the current base. The last saved snapshot remains available throughout.
+
+The sections below describe the legacy `workspace: false` request, retained for existing callers.
 
 ### Input
 
@@ -133,6 +141,7 @@ Progress events must correspond to actual backend stages. The model's self-repor
 - Restrict or avoid dynamic dependency installation in v1.
 - Capture preview errors where supported and show them to the user.
 - Preserve the last known-good file snapshot if a new candidate fails validation.
+- Use the scoped Sandpack client messages for compilation status and expose the browser console. Compilation covers the observed preview, with interaction verified separately.
 - The preview is not a general-purpose secure sandbox; do not execute arbitrary backend code.
 
 ## 7. Persistence model
@@ -183,6 +192,13 @@ Suggested tables:
 - `safe_error_message` nullable
 - `created_at`
 - `finished_at` nullable
+- `metadata` JSONB containing the Workspace 2.0 plan, actual tool activity, and safe diagnostic state
+
+### `generation_candidates`
+
+- `run_id` UUID primary key and foreign key
+- `id` changes as each candidate replaces the previous candidate for the same run
+- `base_version_id` nullable, candidate files, summary, notes, diagnostic, and repair count
 
 Add indexes for session ownership, project updated time, project message order, and unique `(project_id, version_number)`.
 
@@ -197,17 +213,23 @@ All project endpoints must verify that the project belongs to the current anonym
 | `GET` | `/api/health` | Health check |
 | `GET` | `/api/health/db` | Run a PostgreSQL query and report database readiness |
 | `GET` | `/api/health/stream` | Send two timed diagnostic SSE events for Phase 0 |
+| `GET` | `/api/model` | Read public provider label, model name, and configuration state |
 | `GET` | `/api/session` | Create/return anonymous session metadata |
 | `GET` | `/api/projects` | List current visitor's projects |
 | `POST` | `/api/projects` | Create project |
 | `GET` | `/api/projects/{project_id}` | Get project metadata/current files |
 | `PATCH` | `/api/projects/{project_id}` | Rename project |
+| `POST` | `/api/projects/{project_id}/files` | Apply validated file operations and append an edited snapshot |
 | `GET` | `/api/projects/{project_id}/messages` | Get conversation |
 | `POST` | `/api/projects/{project_id}/generate` | Start generation; stream progress if supported |
 | `GET` | `/api/projects/{project_id}/runs/latest` | Recover the latest persisted run after reload or stream interruption |
+| `GET` | `/api/projects/{project_id}/runs/{run_id}/candidate` | Read candidate files for browser preview |
+| `POST` | `/api/projects/{project_id}/runs/{run_id}/preview` | Report a candidate outcome and accept, repair, or retain the baseline |
+| `POST` | `/api/projects/{project_id}/repair` | Start a manually requested preview repair |
 | `GET` | `/api/projects/{project_id}/versions` | List versions |
 | `GET` | `/api/projects/{project_id}/versions/{version_id}` | Read an immutable version's files and metadata |
 | `POST` | `/api/projects/{project_id}/versions/{version_id}/restore` | Restore snapshot as a new version |
+| `GET` | `/api/projects/{project_id}/versions/{version_id}/export` | Download a runnable React/Vite ZIP for a saved snapshot |
 
 Use typed Pydantic request/response schemas. Return consistent error envelopes with a stable error code and safe user-facing message.
 

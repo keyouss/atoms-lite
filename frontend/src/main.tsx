@@ -3,11 +3,13 @@ import { createRoot } from "react-dom/client";
 import {
   createProject,
   errorMessage,
+  getModelStatus,
   getProject,
   getSession,
   listProjects,
   renameProject,
   type Project,
+  type ModelStatus,
 } from "./api";
 import { ConnectionChecks } from "./status";
 import { ProjectWorkspace } from "./ProjectWorkspace";
@@ -69,6 +71,14 @@ function App() {
   const [pending, setPending] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const [error, setError] = useState("");
+  const [modelStatus, setModelStatus] = useState<ModelStatus | null>(null);
+  const [sourceDirty, setSourceDirty] = useState(false);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void getModelStatus(controller.signal).then(setModelStatus).catch(() => undefined);
+    return () => controller.abort();
+  }, []);
 
   const updateProject = useCallback((updated: Project) => {
     const newer = (item: Project) =>
@@ -131,11 +141,17 @@ function App() {
   }
 
   function add(name: string) {
+    if (sourceDirty && !window.confirm("Leave this project and discard unsaved source edits?")) return Promise.resolve(false);
     return run(async () => {
       const created = await createProject(name);
       setProjects((previous) => [created, ...previous]);
       select(created);
     });
+  }
+
+  function openProject(id: string) {
+    if (sourceDirty && !window.confirm("Leave this project and discard unsaved source edits?")) return;
+    void run(async () => select(await getProject(id)));
   }
 
   function rename(current: Project, name: string) {
@@ -148,34 +164,45 @@ function App() {
 
   return (
     <div className="workspace">
-      <aside className="project-sidebar" aria-label="Project sidebar">
-        <header className="sidebar-header">
+      <header className="workspace-topbar">
+        <div className="sidebar-header">
           <span className="brand-mark" aria-hidden="true">A</span>
           <h1>Atoms Lite</h1>
-        </header>
-        <div className="project-controls">
-          <h2 id="project-list-heading">Projects</h2>
-          <ProjectNameForm buttonText="Create project" disabled={!sessionReady || pending} onSave={add} />
         </div>
-        <nav className="project-nav" aria-labelledby="project-list-heading">
-          {!projects.length && <p>{loading ? "Loading projects…" : "No projects yet."}</p>}
-          <ul>
-            {projects.map((item) => (
-              <li key={item.id}>
-                <button
-                  className="project-button"
-                  aria-current={project?.id === item.id ? "true" : undefined}
-                  disabled={pending || project?.id === item.id}
-                  onClick={() => void run(async () => select(await getProject(item.id)))}
-                >
-                  {item.name}
-                </button>
-              </li>
-            ))}
-          </ul>
-        </nav>
-        <ConnectionChecks />
-      </aside>
+        <details className="project-menu" open={!project && sessionReady}>
+          <summary className="secondary-button">Projects</summary>
+          <div className="project-sidebar" aria-label="Project navigation">
+            <div className="project-controls">
+              <h2 id="project-list-heading">Projects</h2>
+              <ProjectNameForm buttonText="Create project" disabled={!sessionReady || pending} onSave={add} />
+            </div>
+            <nav className="project-nav" aria-labelledby="project-list-heading">
+              {!projects.length && <p>{loading ? "Loading projects…" : "No projects yet."}</p>}
+              <ul>
+                {projects.map((item) => (
+                  <li key={item.id}>
+                    <button className="project-button" aria-current={project?.id === item.id ? "true" : undefined}
+                      disabled={pending || project?.id === item.id}
+                      onClick={() => openProject(item.id)}>
+                      {item.name}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </nav>
+            <ConnectionChecks />
+          </div>
+        </details>
+        {modelStatus && (
+          <details className="model-menu">
+            <summary className="secondary-button">{modelStatus.model || "Model setup"}</summary>
+            <div className="model-details">
+              <strong>{modelStatus.provider}</strong>
+              <p>{modelStatus.configured ? "Configured on the server" : "Server model configuration required"}</p>
+            </div>
+          </details>
+        )}
+      </header>
 
       <main className="workspace-main" aria-busy={loading || pending}>
         <header className="workspace-header">
@@ -208,10 +235,11 @@ function App() {
           </div>
         )}
         {sessionReady && (
-          project ? <ProjectWorkspace key={project.id} project={project} onProjectUpdated={updateProject} /> : (
+          project ? <ProjectWorkspace key={project.id} project={project} onProjectUpdated={updateProject}
+            onDirtyChange={setSourceDirty} /> : (
             <section className="workspace-placeholder" aria-labelledby="empty-workspace-heading">
               <h3 id="empty-workspace-heading">Start with a project</h3>
-              <p>Give your app a name and create a project in the sidebar.</p>
+              <p>Open Projects, give your app a name, and create a project.</p>
             </section>
           )
         )}

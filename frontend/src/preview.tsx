@@ -1,5 +1,6 @@
-import { SandpackProvider, useSandpackClient } from "@codesandbox/sandpack-react";
-import { useEffect, useState } from "react";
+import { SandpackProvider, useSandpackClient, useSandpackConsole } from "@codesandbox/sandpack-react";
+import { useEffect, useRef, useState } from "react";
+import type { PreviewDiagnostic, PreviewOutcome } from "./generationApi";
 import "./preview.css";
 
 const starterFiles = {
@@ -37,50 +38,133 @@ function projectBundlerUrl(projectId: string): string | null {
     : null;
 }
 
-function PreviewFrame() {
-  const { iframe, listen, sandpack } = useSandpackClient();
-  const [loading, setLoading] = useState(true);
+const statusLabels = {
+  compiling: "Compiling",
+  compiled: "Compiled",
+  compile: "Compilation failed",
+  runtime: "Runtime error",
+  unavailable: "Preview unavailable",
+} as const;
 
-  useEffect(() => listen((message) => {
-    if (message.type === "start") setLoading(true);
-    if (message.type === "done") setLoading(false);
-  }), [listen]);
-
-  const error = sandpack.status === "timeout"
-    ? "Could not connect to the Sandpack runtime. Reload the preview to retry."
-    : sandpack.error?.message.slice(0, 1000);
-
-  return (
-    <div className="preview-runtime">
-      <iframe
-        ref={iframe}
-        title="Application preview"
-        className="preview-frame"
-        sandbox="allow-scripts allow-same-origin allow-forms"
-        referrerPolicy="no-referrer"
-      />
-      {error ? <p className="preview-error" role="alert">{error}</p> : loading && (
-        <p className="preview-loading" role="status">Loading preview…</p>
-      )}
-    </div>
-  );
+function boundedText(input: unknown, limit: number): string {
+  return typeof input === "string"
+    ? input.slice(0, limit).replaceAll("\0", "").replace(/[\uD800-\uDFFF]/gu, "�").trim() : "";
 }
 
-function ReadOnlyFiles({ files }: { files: Readonly<Record<string, string>> }) {
-  const [selected, setSelected] = useState("/App.tsx");
-  const paths = Object.keys(files).sort();
+function logText(value: unknown): string {
+  if (typeof value === "string") return boundedText(value, 1200);
+  try { return boundedText(JSON.stringify(value), 1200); } catch { return "[unserializable]"; }
+}
+
+function PreviewFrame({ onOutcome }: { onOutcome?: (result: PreviewOutcome) => void }) {
+  const { iframe, listen, sandpack, clientId } = useSandpackClient();
+  const { logs, reset } = useSandpackConsole({ clientId, maxMessageCount: 60, showSyntaxError: true, resetOnPreviewRestart: true });
+  const [status, setStatus] = useState<keyof typeof statusLabels>("compiling");
+  const [diagnostic, setDiagnostic] = useState<PreviewDiagnostic | null>(null);
+  const subscribe = useRef(listen);
+  const reporter = useRef(onOutcome);
+  useEffect(() => { reporter.current = onOutcome; }, [onOutcome]);
+
+  useEffect(() => {
+    let pendingError: PreviewDiagnostic | null = null;
+    let compileFailed = false;
+    let timer: number | undefined;
+    let watchdog: number | undefined;
+
+    function report(result: PreviewOutcome) {
+      window.clearTimeout(watchdog);
+      if (result.outcome === "error") {
+        setDiagnostic(result.diagnostic);
+        setStatus(result.diagnostic.kind);
+      } else {
+        setDiagnostic(null);
+        setStatus("compiled");
+      }
+      reporter.current?.(result);
+    }
+
+    function reportError() {
+      report({ outcome: "error", diagnostic: {
+        kind: compileFailed ? "compile" : "runtime",
+        message: pendingError?.message ?? "Sandpack reported a compilation error.",
+        path: pendingError?.path ?? null,
+      } });
+    }
+
+    function startCompile() {
+      window.clearTimeout(timer);
+      window.clearTimeout(watchdog);
+      pendingError = null;
+      compileFailed = false;
+      setDiagnostic(null);
+      setStatus("compiling");
+      watchdog = window.setTimeout(() => report({ outcome: "error", diagnostic: {
+        kind: "unavailable", message: "Sandpack did not complete the preview. Reload the preview to retry.", path: null,
+      } }), 40_000);
+    }
+
+    startCompile();
+    // The client hook returns a new listener wrapper on render while its client ID stays fixed.
+    const stop = subscribe.current((message) => {
+      if (message.type === "start") {
+        startCompile();
+      } else if (message.type === "action" && (message.action === "show-error"
+        || (message.action === "notification" && message.notificationType === "error"))) {
+        const detail = message.action === "show-error" ? boundedText(message.message || message.title, 3200) : boundedText(message.title, 3200);
+        pendingError = {
+          kind: "runtime", message: detail || "Sandpack reported a preview error.",
+          path: message.action === "show-error" ? boundedText(message.path, 160) || null : null,
+        };
+        window.clearTimeout(timer);
+        timer = window.setTimeout(reportError, 400);
+      } else if (message.type === "done") {
+        compileFailed = message.compilatonError;
+        window.clearTimeout(timer);
+        timer = window.setTimeout(() => {
+          if (compileFailed || pendingError) reportError();
+          else report({ outcome: "compiled" });
+        }, compileFailed ? 400 : 800);
+      }
+    });
+    return () => {
+      stop();
+      window.clearTimeout(timer);
+      window.clearTimeout(watchdog);
+    };
+  }, []);
+
+  const connectionError = sandpack.status === "timeout"
+    ? "Could not connect to the Sandpack runtime. Reload the preview to retry."
+    : null;
 
   return (
-    <details className="preview-files">
-      <summary>Files</summary>
-      <label>
-        <span>Source file</span>
-        <select value={selected} onChange={(event) => setSelected(event.target.value)}>
-          {paths.map((path) => <option key={path}>{path}</option>)}
-        </select>
-      </label>
-      <pre><code>{files[selected]}</code></pre>
-    </details>
+    <>
+      <p className="preview-status" data-status={connectionError ? "unavailable" : status} role="status">
+        {statusLabels[connectionError ? "unavailable" : status]}
+      </p>
+      <div className="preview-runtime">
+        <iframe
+          ref={iframe}
+          title="Application preview"
+          className="preview-frame"
+          sandbox="allow-scripts allow-same-origin allow-forms allow-downloads"
+          referrerPolicy="no-referrer"
+        />
+        {connectionError || diagnostic ? <p className="preview-error" role="alert">{connectionError ?? diagnostic?.message}</p>
+          : status === "compiling" && <p className="preview-loading" role="status">Loading preview…</p>}
+      </div>
+      <details className="preview-console">
+        <summary>Console ({logs.length})</summary>
+        <button type="button" className="secondary-button" disabled={!logs.length} onClick={reset}>Clear console</button>
+        {logs.length ? <ol aria-label="Preview console messages">
+          {logs.map((log) => (
+            <li key={log.id} data-level={log.method}>
+              <strong>{log.method}</strong><code> {Array.isArray(log.data) && log.data.slice(0, 8).map(logText).join(" ").slice(0, 3200)}</code>
+            </li>
+          ))}
+        </ol> : <p>No console messages.</p>}
+      </details>
+    </>
   );
 }
 
@@ -88,14 +172,20 @@ export function ProjectPreview({
   projectId,
   versionId,
   files,
+  isDraft = false,
+  candidateId,
+  onOutcome,
 }: {
   projectId: string;
   versionId: string | null;
   files: Readonly<Record<string, string>>;
+  isDraft?: boolean;
+  candidateId?: string;
+  onOutcome?: (result: PreviewOutcome) => void;
 }) {
   const [reloadCount, setReloadCount] = useState(0);
   const bundlerURL = projectBundlerUrl(projectId);
-  const isStarter = versionId === null;
+  const isStarter = versionId === null && !isDraft && !candidateId;
   const previewFiles = isStarter ? starterFiles : files;
 
   if (!bundlerURL || !previewFiles["/App.tsx"]?.trim()) {
@@ -105,20 +195,19 @@ export function ProjectPreview({
   return (
     <div className="project-preview">
       <div className="preview-controls">
-        <span>{isStarter ? "Starter preview" : "Project preview"}</span>
+        <span>{candidateId ? "Candidate preview" : isDraft ? "Unsaved preview" : isStarter ? "Starter preview" : "Project preview"}</span>
         <button type="button" className="secondary-button" onClick={() => setReloadCount((count) => count + 1)}>
           Reload preview
         </button>
       </div>
       <SandpackProvider
-        key={`${projectId}:${versionId ?? "starter"}:${reloadCount}`}
+        key={`${projectId}:${candidateId ?? versionId ?? "starter"}:${reloadCount}`}
         template="react-ts"
         files={previewFiles}
         options={{ bundlerURL, initMode: "immediate", bundlerTimeOut: 20_000 }}
       >
-        <PreviewFrame />
+        <PreviewFrame onOutcome={onOutcome} />
       </SandpackProvider>
-      {!isStarter && <ReadOnlyFiles key={versionId} files={files} />}
     </div>
   );
 }
