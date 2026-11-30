@@ -3,10 +3,12 @@ import os
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from http.cookies import SimpleCookie
+from io import BytesIO
 from threading import Event
 from typing import Literal
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 from uuid import UUID, uuid4
+from zipfile import ZipFile
 
 import httpx
 from fastapi.testclient import TestClient
@@ -95,6 +97,234 @@ class ProjectIntegrationTests(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 201, response.text)
         return response.json()
+
+    def test_save_source_snapshot_checks_origin_ownership_and_base_version(self) -> None:
+        owner = self.new_client()
+        stranger = self.new_client()
+        self.start_session(owner)
+        self.start_session(stranger)
+        project = self.create_project(owner)
+        root = f"/api/projects/{project['id']}"
+        headers = {"Origin": TEST_ORIGIN}
+        initial = {"base_version_id": None, "operations": [
+            {"tool": "create_file", "path": "/App.tsx", "content": INITIAL_FILES["/App.tsx"]},
+        ]}
+        invalid = {"base_version_id": None, "operations": [
+            {"tool": "create_file", "path": "/../App.tsx", "content": "invalid"},
+        ]}
+        self.assertEqual(stranger.post(f"{root}/files", json=initial, headers=headers).status_code, 404)
+        self.assertEqual(owner.post(f"{root}/files", json=initial).status_code, 403)
+        self.assertEqual(owner.post(f"{root}/files", json=invalid, headers=headers).status_code, 422)
+        first = owner.post(f"{root}/files", json=initial, headers=headers)
+        self.assertEqual(first.status_code, 200, first.text)
+        self.assertEqual(first.json()["files"], INITIAL_FILES)
+        old_id = first.json()["current_version_id"]
+        stale = owner.post(f"{root}/files", json=initial, headers=headers)
+        self.assertEqual(stale.status_code, 409, stale.text)
+        self.assertEqual(stale.json()["error"]["code"], "stale_version")
+
+        edit = {"base_version_id": old_id, "operations": [
+            {"tool": "update_file", "path": "/App.tsx", "content": MODIFIED_FILES["/App.tsx"]},
+            {"tool": "create_file", "path": "/styles.css", "content": MODIFIED_FILES["/styles.css"]},
+        ]}
+        second = owner.post(f"{root}/files", json=edit, headers=headers)
+        self.assertEqual(second.status_code, 200, second.text)
+        self.assertEqual(second.json()["files"], MODIFIED_FILES)
+        new_id = second.json()["current_version_id"]
+        self.assertNotEqual(new_id, old_id)
+        self.assertEqual(owner.get(root).json()["files"], MODIFIED_FILES)
+        self.assertEqual(owner.get(f"{root}/versions/{old_id}").json()["files"], INITIAL_FILES)
+        self.assertEqual(owner.get(f"{root}/versions/{new_id}").json()["created_from_version_id"], old_id)
+
+    def test_workspace_agent_records_the_plan_reads_and_applied_changes(self) -> None:
+        client = self.new_client()
+        self.start_session(client)
+        project = self.create_project(client)
+        path = f"/api/projects/{project['id']}"
+        headers = {"Origin": TEST_ORIGIN}
+        original = {**INITIAL_FILES, "/untouched.json": "{}"}
+        saved = client.post(f"{path}/files", headers=headers, json={
+            "base_version_id": None,
+            "operations": [{"tool": "create_file", "path": name, "content": value} for name, value in original.items()],
+        })
+        self.assertEqual(saved.status_code, 200, saved.text)
+
+        def completion(value: dict) -> dict:
+            return {"choices": [{"finish_reason": "stop", "message": {"content": json.dumps(value)}}]}
+
+        current_version_id = saved.json()["current_version_id"]
+        updated_app = MODIFIED_FILES["/App.tsx"]
+        provider = AsyncMock(side_effect=[
+            completion({"goal": "Rename the heading", "steps": ["Read the app", "Update the heading"],
+                        "read_files": ["/App.tsx"]}),
+            completion({"summary": "Updated the heading", "operations": [
+                {"tool": "update_file", "path": "/App.tsx", "content": updated_app},
+            ]}),
+        ])
+        with patch.dict(os.environ, {"LLM_BASE_URL": "http://localhost", "LLM_MODEL": "test", "LLM_API_KEY": "test"}):
+            with patch("api.provider._completion", provider):
+                response = client.post(f"{path}/generate", headers=headers, json={
+                    "mode": "modify", "user_message": "Rename the heading", "workspace": True,
+                    "base_version_id": current_version_id,
+                })
+        self.assertEqual(response.status_code, 200, response.text)
+        run = response.json()
+        self.assertEqual(run["status"], "awaiting_preview", run)
+        self.assertEqual(run["plan"]["read_files"], ["/App.tsx"])
+        self.assertEqual([entry["tool"] for entry in run["activity"]], ["list_files", "read_file", "update_file"])
+        self.assertEqual(client.get(f"{path}/runs/latest").json()["run"], run)
+        self.assertEqual(client.get(path).json()["files"], original)
+        other = self.new_client()
+        self.start_session(other)
+        route = f"{path}/runs/{run['id']}"
+        self.assertEqual(other.get(f"{route}/candidate").status_code, 404)
+        self.assertEqual(client.get(f"{route}/candidate").json()["files"], {**original, "/App.tsx": updated_app})
+        report = {"candidate_id": run["candidate_id"], "outcome": "compiled"}
+        self.assertEqual(other.post(f"{route}/preview", headers=headers, json=report).status_code, 404)
+        self.assertEqual(client.post(f"{route}/preview", headers=headers, json={
+            **report, "candidate_id": str(uuid4()),
+        }).status_code, 409)
+        accepted = client.post(f"{route}/preview", headers=headers, json=report)
+        self.assertEqual(accepted.status_code, 200, accepted.text)
+        self.assertEqual(accepted.json()["status"], "ready")
+        self.assertEqual(client.post(f"{route}/preview", headers=headers, json=report).json(), accepted.json())
+        self.assertEqual(client.get(path).json()["files"], {**original, "/App.tsx": updated_app})
+        request = json.loads(provider.await_args.args[2]["messages"][-1]["content"])
+        self.assertEqual(request["selected_files"], INITIAL_FILES)
+
+    def test_failed_preview_retains_the_last_saved_version(self) -> None:
+        client = self.new_client()
+        self.start_session(client)
+        project = self.create_project(client)
+        path = f"/api/projects/{project['id']}"
+        headers = {"Origin": TEST_ORIGIN}
+        saved = client.post(f"{path}/files", headers=headers, json={
+            "base_version_id": None,
+            "operations": [{"tool": "create_file", "path": "/App.tsx", "content": INITIAL_FILES["/App.tsx"]}],
+        })
+        self.assertEqual(saved.status_code, 200, saved.text)
+        base = saved.json()["current_version_id"]
+        with patch("api.runs.execute_workspace_agent", return_value=GeneratedApp(
+            summary="Broken syntax fixture", files={"/App.tsx": "export default ???"},
+        )):
+            proposed = client.post(f"{path}/generate", headers=headers, json={
+                "mode": "modify", "user_message": "Exercise preview validation", "workspace": True, "base_version_id": base,
+            })
+        self.assertEqual(proposed.status_code, 200, proposed.text)
+        run = proposed.json()
+        self.assertEqual(run["status"], "awaiting_preview")
+        diagnostic = {"kind": "unavailable", "message": "Preview did not respond", "path": None}
+        rejected = client.post(f"{path}/runs/{run['id']}/preview", headers=headers, json={
+            "candidate_id": run["candidate_id"], "outcome": "error", "diagnostic": diagnostic,
+        })
+        self.assertEqual(rejected.status_code, 200, rejected.text)
+        self.assertEqual(rejected.json()["status"], "failed")
+        self.assertEqual(rejected.json()["preview_diagnostic"], diagnostic)
+        self.assertEqual(client.get(f"{path}/runs/latest").json()["run"], rejected.json())
+        self.assertEqual(client.get(path).json()["current_version_id"], base)
+        self.assertEqual(client.get(path).json()["files"], INITIAL_FILES)
+        self.assertEqual(len(client.get(f"{path}/versions").json()["versions"]), 1)
+
+    def test_automatic_preview_repair_stops_after_three_attempts(self) -> None:
+        client = self.new_client()
+        self.start_session(client)
+        project = self.create_project(client)
+        path = f"/api/projects/{project['id']}"
+        headers = {"Origin": TEST_ORIGIN}
+        first = GeneratedApp(summary="Starting candidate", files={"/App.tsx": "export default ???"})
+        with patch("api.runs.execute_workspace_agent", return_value=first):
+            proposed = client.post(f"{path}/generate", headers=headers, json={
+                "mode": "create", "user_message": "Exercise bounded repair", "workspace": True,
+                "base_version_id": None,
+            })
+        self.assertEqual(proposed.status_code, 200, proposed.text)
+        run = proposed.json()
+        self.assertEqual(run["status"], "awaiting_preview")
+        route = f"{path}/runs/{run['id']}/preview"
+        fixes = [GeneratedApp(summary=f"Attempt {i}", files={"/App.tsx": f"invalid {i}"}) for i in range(1, 4)]
+        with patch("api.runs.execute_workspace_repair", side_effect=fixes) as repair:
+            for attempt in range(1, 5):
+                previous = run["candidate_id"]
+                result = client.post(route, headers=headers, json={
+                    "candidate_id": previous, "outcome": "error",
+                    "diagnostic": {"kind": "compile", "message": "Unexpected token", "path": "/App.tsx"},
+                })
+                self.assertEqual(result.status_code, 200, result.text)
+                run = result.json()
+                self.assertEqual(run["repair_count"], min(attempt, 3))
+                self.assertNotEqual(run["candidate_id"], previous)
+                self.assertIsNone(client.get(path).json()["current_version_id"])
+        self.assertEqual(repair.call_count, 3)
+        self.assertEqual(run["status"], "failed")
+        self.assertEqual(run["error"]["code"], "repair_limit")
+        self.assertTrue(run["failed_candidate"])
+        self.assertEqual(client.get(f"{path}/versions").json()["versions"], [])
+
+    def test_manual_repair_uses_a_draft_and_only_saves_after_preview(self) -> None:
+        client = self.new_client()
+        self.start_session(client)
+        project = self.create_project(client)
+        path = f"/api/projects/{project['id']}"
+        headers = {"Origin": TEST_ORIGIN}
+        existing = client.post(f"{path}/files", headers=headers, json={
+            "base_version_id": None,
+            "operations": [{"tool": "create_file", "path": "/App.tsx", "content": INITIAL_FILES["/App.tsx"]}],
+        }).json()
+        base = existing["current_version_id"]
+        broken = "export default ???"
+        with patch("api.runs.execute_workspace_repair", return_value=GeneratedApp(
+            summary="Fixed the draft", files=MODIFIED_FILES,
+        )) as repair:
+            response = client.post(f"{path}/repair", headers=headers, json={
+                "base_version_id": base,
+                "operations": [{"tool": "update_file", "path": "/App.tsx", "content": broken}],
+                "diagnostic": {"kind": "compile", "message": "Unexpected token", "path": "/App.tsx"},
+            })
+        self.assertEqual(response.status_code, 200, response.text)
+        run = response.json()
+        self.assertEqual(repair.call_args.args[1], {"/App.tsx": broken})
+        self.assertTrue(run["manual_repair"])
+        self.assertEqual(run["repair_count"], 1)
+        self.assertEqual(run["status"], "awaiting_preview")
+        self.assertEqual(client.get(path).json()["files"], INITIAL_FILES)
+        accepted = client.post(f"{path}/runs/{run['id']}/preview", headers=headers, json={
+            "candidate_id": run["candidate_id"], "outcome": "compiled",
+        })
+        self.assertEqual(accepted.status_code, 200, accepted.text)
+        self.assertIsNone(accepted.json()["preview_diagnostic"])
+        self.assertEqual(client.get(path).json()["files"], MODIFIED_FILES)
+        self.assertEqual(client.get(f"{path}/versions/{base}").json()["files"], INITIAL_FILES)
+
+    def test_export_contains_the_requested_snapshot_and_requires_ownership(self) -> None:
+        owner = self.new_client()
+        stranger = self.new_client()
+        self.start_session(owner)
+        self.start_session(stranger)
+        project = self.create_project(owner, "Inventory Demo")
+        path = f"/api/projects/{project['id']}"
+        headers = {"Origin": TEST_ORIGIN}
+        first = owner.post(f"{path}/files", headers=headers, json={
+            "base_version_id": None,
+            "operations": [{"tool": "create_file", "path": "/App.tsx", "content": INITIAL_FILES["/App.tsx"]}],
+        })
+        self.assertEqual(first.status_code, 200, first.text)
+        version_id = first.json()["current_version_id"]
+        second = owner.post(f"{path}/files", headers=headers, json={
+            "base_version_id": version_id,
+            "operations": [{"tool": "update_file", "path": "/App.tsx", "content": MODIFIED_FILES["/App.tsx"]}],
+        })
+        self.assertEqual(second.status_code, 200, second.text)
+        endpoint = f"{path}/versions/{version_id}/export"
+        self.assertEqual(stranger.get(endpoint).status_code, 404)
+        self.assertEqual(owner.get(f"{path}/versions/{uuid4()}/export").status_code, 404)
+        exported = owner.get(endpoint)
+        self.assertEqual(exported.status_code, 200)
+        self.assertEqual(exported.headers["content-type"], "application/zip")
+        self.assertIn('filename="inventory-demo-v1.zip"', exported.headers["content-disposition"])
+        with ZipFile(BytesIO(exported.content)) as archive:
+            self.assertIn("index.html", archive.namelist())
+            self.assertEqual(archive.read("App.tsx").decode(), INITIAL_FILES["/App.tsx"])
+            self.assertEqual(json.loads(archive.read("package.json"))["scripts"]["build"], "vite build")
 
     def test_owner_can_reopen_and_rename_the_same_project_with_the_session_cookie(
         self,

@@ -1,5 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { apiRequest, errorMessage, projectPath, type Project } from "./api";
+import { apiRequest, errorMessage, exportVersionPath, projectPath, type Project } from "./api";
+import { VersionChanges } from "./VersionChanges";
+import type { FileMap } from "./workspaceFiles";
 import "./version-history.css";
 
 interface Version {
@@ -17,6 +19,7 @@ interface VersionDetail extends Version {
 interface VersionHistoryProps {
   projectId: string;
   currentVersionId: string | null;
+  currentFiles: FileMap;
   busy: boolean;
   onRestored: (project: Project) => void;
 }
@@ -26,7 +29,7 @@ const displayDate = new Intl.DateTimeFormat(undefined, {
   timeStyle: "short",
 });
 
-export function VersionHistory({ projectId, currentVersionId, busy, onRestored }: VersionHistoryProps) {
+export function VersionHistory({ projectId, currentVersionId, currentFiles, busy, onRestored }: VersionHistoryProps) {
   const heading = useId();
   const fileControl = useId();
   const endpoint = `${projectPath(projectId)}/versions` as const;
@@ -37,6 +40,7 @@ export function VersionHistory({ projectId, currentVersionId, busy, onRestored }
   const [listError, setListError] = useState("");
   const [retryCount, setRetryCount] = useState(0);
   const [inspectionId, setInspectionId] = useState<string | null>(null);
+  const [inspectionMode, setInspectionMode] = useState<"files" | "diff">("files");
   const [inspection, setInspection] = useState<VersionDetail | null>(null);
   const [inspectionError, setInspectionError] = useState("");
   const [filePath, setFilePath] = useState("");
@@ -93,9 +97,11 @@ export function VersionHistory({ projectId, currentVersionId, busy, onRestored }
     return () => controller.abort();
   }, [endpoint, inspectionId]);
 
-  function toggleInspection(id: string) {
+  function toggleInspection(id: string, mode: "files" | "diff") {
+    if (inspectionId === id && inspectionMode !== mode) { setInspectionMode(mode); return; }
     setInspection(null);
     setInspectionError("");
+    setInspectionMode(mode);
     setInspectionId((previous) => previous === id ? null : id);
   }
 
@@ -143,6 +149,8 @@ export function VersionHistory({ projectId, currentVersionId, busy, onRestored }
             const current = version.id === currentVersionId;
             const confirming = confirmId === version.id && !current;
             const inspecting = inspectionId === version.id;
+            const showFiles = inspecting && (inspectionMode === "files" || current);
+            const showDiff = inspecting && inspectionMode === "diff" && !current;
             return (
               <li key={version.id} className="version-entry" aria-current={current ? "true" : undefined}>
                 <div className="version-entry-heading">
@@ -155,12 +163,19 @@ export function VersionHistory({ projectId, currentVersionId, busy, onRestored }
                   <button
                     type="button"
                     className="secondary-button"
-                    aria-expanded={inspecting}
-                    aria-label={`${inspecting ? "Hide" : "Inspect"} files for version ${version.version_number}`}
-                    onClick={() => toggleInspection(version.id)}
+                    aria-expanded={showFiles}
+                    aria-label={`${showFiles ? "Hide" : "Inspect"} files for version ${version.version_number}`}
+                    onClick={() => toggleInspection(version.id, "files")}
                   >
-                    {inspecting ? "Hide files" : "Inspect files"}
+                    {showFiles ? "Hide files" : "Inspect files"}
                   </button>
+                  {!current && <button type="button" className="secondary-button" aria-expanded={showDiff}
+                    aria-label={`${showDiff ? "Hide" : "Compare"} changes for version ${version.version_number}`}
+                    onClick={() => toggleInspection(version.id, "diff")}>
+                    {showDiff ? "Hide Diff" : "Compare changes"}
+                  </button>}
+                  <a className="secondary-button download-link" href={exportVersionPath(projectId, version.id)} download
+                    aria-label={`Download ZIP for version ${version.version_number}`}>ZIP</a>
                   {!current && !confirming && (
                     <button
                       type="button"
@@ -195,8 +210,10 @@ export function VersionHistory({ projectId, currentVersionId, busy, onRestored }
                   <div className="version-inspection">
                     {inspectionError && <p role="alert" className="workspace-error">{inspectionError}</p>}
                     {!inspection && !inspectionError && <p role="status">Loading files…</p>}
-                    {inspection && !filePath && <p>This version has no files.</p>}
-                    {inspection && filePath && (
+                    {inspection && showDiff && <VersionChanges key={inspection.id} before={inspection.files}
+                      after={currentFiles} version={inspection.version_number} />}
+                    {inspection && showFiles && !filePath && <p>This version has no files.</p>}
+                    {inspection && showFiles && filePath && (
                       <>
                         <label htmlFor={fileControl}>Saved file</label>
                         <select id={fileControl} value={filePath} onChange={(event) => setFilePath(event.target.value)}>

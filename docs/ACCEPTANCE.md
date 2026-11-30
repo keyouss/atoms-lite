@@ -91,3 +91,13 @@ Prompt:
 - [ ] Refresh and reopen the project.
 - [ ] Restore an earlier version.
 - [ ] Find source code and implementation notes from README.
+
+## I. Workspace 2.0 reviewer journey
+
+- [ ] Create an anonymous project and generate a React app with a visible development plan and actual tool calls.
+- [ ] Open a nested source file in Monaco, edit it, observe the fresh preview, save, and reload.
+- [ ] Observe the Sandpack console and distinguish compilation failure from a runtime exception.
+- [ ] Trigger repair and verify that only the compiled candidate is saved. Confirm that exhausting the repair limit leaves the prior snapshot intact.
+- [ ] Implement a second feature, inspect file additions/edits in Diff, then restore the prior snapshot as a new version.
+- [ ] Download the current ZIP and run its Vite build from the extracted source.
+- [ ] Generate a multi-file inventory app. Add, edit, and delete products, check low-stock alerts and the chart, then request and verify Excel export.

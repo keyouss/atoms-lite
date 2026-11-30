@@ -2,15 +2,16 @@
 
 > An AI-native application builder demo: describe an app, generate React files, preview it interactively, request changes, and restore earlier versions.
 
-**Status** — Local acceptance passed with Neon and the configured model. Vercel verification is pending.  
-**Live demo** — Pending deployed verification.  
-**Source** — [keyouss/atoms-lite](https://github.com/keyouss/atoms-lite)
+- **Status** — Workspace 2.0 has been tested locally with PostgreSQL and the configured model. The original deployment spike verified a local connection to Neon.
+- **Live demo** — Vercel verification is pending.
+- **Source** — [keyouss/atoms-lite](https://github.com/keyouss/atoms-lite)
+- **Implementation notes** — [Atoms Lite 2.0 实现说明](docs/IMPLEMENTATION_SUMMARY.md) covers design choices, verified features, and follow-up priorities.
 
 ## Product
 
 Atoms Lite demonstrates a compact application-building workflow:
 
-`Prompt -> Generate -> Validate -> Preview -> Modify -> Version`
+`Prompt → Plan → File operations → Sandpack → Modify → Restore or export`
 
 It is inspired by the interaction patterns of AI app builders. It is an independent demo and is not affiliated with Atoms, bolt.diy, Vercel, Neon, or CodeSandbox.
 
@@ -26,9 +27,10 @@ It is inspired by the interaction patterns of AI app builders. It is an independ
 ## Features
 
 - Anonymous sessions and per-session projects, stored in PostgreSQL.
-- Model-backed React file generation and follow-up edits, with schema and path validation.
-- Sandpack preview and read-only source inspection.
-- Append-only version history with restore.
+- Model-backed plans and follow-up edits. The tool activity records the file operations the server executed.
+- Hierarchical file tree and Monaco editor for TypeScript, TSX, CSS and JSON. Edits update Sandpack, and Ctrl+S or Cmd+S saves the compiled draft as a new version.
+- Sandpack compilation status, runtime diagnostics and console. Failed Agent candidates can trigger up to three targeted repairs before the saved project is left in place.
+- Append-only version history, Monaco Diff, and ZIP export of individual saved versions. The ZIP includes a standalone Vite React app and setup instructions.
 
 The local verification status for each feature is tracked in `docs/PLAN.md`.
 
@@ -36,7 +38,7 @@ The local verification status for each feature is tracked in `docs/PLAN.md`.
 
 Run from the repository root with a supported Node.js version and the Python dependencies in `pyproject.toml`, including the `dev` extra. Local testing used Node.js 26 and Python 3.11.
 
-Copy the keys from `.env.example` into `.env`. Set a PostgreSQL `DATABASE_URL`, `APP_ENV=development`, and a random `SESSION_SECRET` of at least 32 characters. Configure `LLM_API_KEY`, `LLM_BASE_URL` and `LLM_MODEL` for generation. Use the OpenAI-compatible base URL up to `/v1`, or its full `/chat/completions` endpoint. Keep `.env` local.
+Copy the keys from `.env.example` into `.env`. Set a PostgreSQL `DATABASE_URL`, `APP_ENV=development`, and a random `SESSION_SECRET` of at least 32 characters. Configure `LLM_API_KEY`, `LLM_BASE_URL` and `LLM_MODEL` for generation. Use the OpenAI-compatible base URL up to `/v1`, or its full `/chat/completions` endpoint. `LLM_PROVIDER_NAME` optionally sets the display label. Keep `.env` local.
 
 ```powershell
 npm --prefix frontend ci
@@ -64,18 +66,21 @@ The local build serves the React page and API on one origin. Cloud verification 
 4. Use a streaming HTTP client on `/api/health/stream` and confirm that `started` and `finished` arrive separately, roughly 1.2 seconds apart. Record the deployed evidence and transport choice in `docs/PLAN.md` and `docs/SPEC.md`.
 5. Apply the Phase 0 deployment gate in `docs/ACCEPTANCE.md`. The remaining acceptance sections apply to later phases.
 
-For the full builder, also initialize the deployment database with `python -B -m api.migrate` against the project's approved connection, set `APP_ENV=production`, and configure `SESSION_SECRET`, `LLM_API_KEY`, `LLM_BASE_URL`, and `LLM_MODEL` in the Vercel server environment.
+For the full builder, also initialize the deployment database with `python -B -m api.migrate` against the project's approved connection, set `APP_ENV=production`, and configure `SESSION_SECRET`, `LLM_API_KEY`, `LLM_BASE_URL`, and `LLM_MODEL` in the Vercel server environment. Run the same migration when upgrading a 1.x database to add the candidate table alongside existing projects and versions.
 
 Do not mark deployment complete until the live app has been tested.
 
 ## Architecture and decisions
 
-See:
+See the implementation and acceptance records.
 - `docs/RESEARCH.md`
 - `docs/PRD.md`
 - `docs/SPEC.md`
 - `docs/PLAN.md`
 - `docs/ACCEPTANCE.md`
+- `docs/ARCHITECTURE.md`
+- `docs/REFERENCE_IMPLEMENTATION.md`
+- `docs/FEATURE_GAP_ANALYSIS.md`
 
 ## References
 

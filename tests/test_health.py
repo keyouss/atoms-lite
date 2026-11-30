@@ -19,6 +19,19 @@ class HealthTests(unittest.TestCase):
         self.assertEqual(response.json(), {"status": "ok"})
         self.assertEqual(response.headers["cache-control"], "no-store")
 
+    def test_model_status_returns_public_fields_only(self) -> None:
+        with patch.dict(os.environ, {
+            "LLM_PROVIDER_NAME": "Example provider", "LLM_MODEL": "example-model",
+            "LLM_API_KEY": "example-key-only-on-server", "LLM_BASE_URL": "https://private.example.invalid/v1",
+        }):
+            response = self.client.get("/api/model")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {
+            "provider": "Example provider", "model": "example-model", "configured": True,
+        })
+        self.assertEqual(response.headers["cache-control"], "no-store")
+
     def test_database_probe_requires_a_connection_url(self) -> None:
         with patch.dict(os.environ, {"DATABASE_URL": ""}):
             response = self.client.get("/api/health/db")

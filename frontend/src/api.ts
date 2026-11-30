@@ -7,6 +7,17 @@ export interface Project {
   files: Record<string, string>;
 }
 
+export interface ModelStatus {
+  provider: string;
+  model: string | null;
+  configured: boolean;
+}
+
+export type FileOperation =
+  | { tool: "create_file" | "update_file"; path: string; content: string }
+  | { tool: "delete_file"; path: string }
+  | { tool: "rename_file"; path: string; new_path: string };
+
 export class ApiError extends Error {
   constructor(message: string, readonly status: number, readonly code?: string) {
     super(message);
@@ -47,6 +58,10 @@ export function getSession(signal?: AbortSignal) {
   return apiRequest<{ id: string }>("/api/session", { signal });
 }
 
+export function getModelStatus(signal?: AbortSignal) {
+  return apiRequest<ModelStatus>("/api/model", { signal });
+}
+
 export async function listProjects(signal?: AbortSignal): Promise<Project[]> {
   const response = await apiRequest<{ projects: Project[] }>("/api/projects", { signal });
   return response.projects;
@@ -54,6 +69,10 @@ export async function listProjects(signal?: AbortSignal): Promise<Project[]> {
 
 export function projectPath(id: string): `/api/projects/${string}` {
   return `/api/projects/${encodeURIComponent(id)}`;
+}
+
+export function exportVersionPath(projectId: string, versionId: string) {
+  return `${projectPath(projectId)}/versions/${encodeURIComponent(versionId)}/export`;
 }
 
 export function getProject(id: string, signal?: AbortSignal) {
@@ -66,6 +85,14 @@ export function createProject(name: string) {
 
 export function renameProject(id: string, name: string) {
   return apiRequest<Project>(projectPath(id), { method: "PATCH", body: JSON.stringify({ name }) });
+}
+
+export function saveProjectFiles(id: string, baseVersionId: string | null, operations: FileOperation[], signal: AbortSignal) {
+  return apiRequest<Project>(`${projectPath(id)}/files`, {
+    method: "POST",
+    body: JSON.stringify({ base_version_id: baseVersionId, operations }),
+    signal,
+  });
 }
 
 export function errorMessage(error: unknown): string {

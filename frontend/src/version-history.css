@@ -80,3 +80,8 @@
   border-radius: 0.45rem;
   background: #f7f7fa;
 }
+
+.version-changes { display: grid; gap: .4rem; min-width: 0; }
+.version-diff { border: 1px solid var(--line); border-radius: .45rem; overflow: hidden; }
+.download-link { display: inline-block; text-decoration: none; }
+.download-link:hover { border-color: var(--accent); }

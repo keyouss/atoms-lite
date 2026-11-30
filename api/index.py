@@ -16,9 +16,10 @@ from sqlalchemy.exc import SQLAlchemyError
 from api.db import check_database
 from api.http import ApiError
 from api.projects import router as projects_router
-from api.runs import router as runs_router
+from api.runs import repair_router, router as runs_router
 from api.sessions import router as sessions_router
 from api.versions import router as versions_router
+from api.workspace_files import router as workspace_files_router
 
 app = FastAPI(title="Atoms Lite")
 logger = logging.getLogger(__name__)
@@ -45,6 +46,24 @@ async def database_error_handler(request: Request, error: Exception) -> JSONResp
 
 class Health(BaseModel):
     status: Literal["ok"] = "ok"
+
+
+class ModelStatus(BaseModel):
+    provider: str
+    model: str | None
+    configured: bool
+
+
+@app.get("/api/model")
+def model_status(response: Response) -> ModelStatus:
+    response.headers["Cache-Control"] = "no-store"
+    model = os.getenv("LLM_MODEL", "").strip()
+    provider = os.getenv("LLM_PROVIDER_NAME", "OpenAI-compatible").strip()
+    return ModelStatus(
+        provider=provider[:80] or "OpenAI-compatible",
+        model=model[:128] or None,
+        configured=bool(model and os.getenv("LLM_API_KEY", "").strip() and os.getenv("LLM_BASE_URL", "").strip()),
+    )
 
 
 class ProbeError(BaseModel):
@@ -106,7 +125,9 @@ async def stream_health() -> StreamingResponse:
 app.include_router(sessions_router)
 app.include_router(projects_router)
 app.include_router(runs_router)
+app.include_router(repair_router)
 app.include_router(versions_router)
+app.include_router(workspace_files_router)
 
 frontend_dist = Path(__file__).resolve().parents[1] / "frontend" / "dist"
 app.mount("/", StaticFiles(directory=frontend_dist, html=True, check_dir=False))

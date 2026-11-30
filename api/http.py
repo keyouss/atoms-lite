@@ -35,6 +35,8 @@ def require_origin(request: Request) -> None:
 
 
 class BoundedBodyRoute(APIRoute):
+    max_body_bytes = MAX_BODY_BYTES
+
     def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
         handle = super().get_route_handler()
 
@@ -45,8 +47,10 @@ class BoundedBodyRoute(APIRoute):
             body = bytearray()
             try:
                 async for chunk in request.stream():
-                    if len(body) + len(chunk) > MAX_BODY_BYTES:
-                        raise ApiError(413, "request_too_large", "Keep the request below 32 KiB.")
+                    if len(body) + len(chunk) > self.max_body_bytes:
+                        raise ApiError(
+                            413, "request_too_large", f"Keep the request below {self.max_body_bytes // 1024} KiB."
+                        )
                     body.extend(chunk)
             except ClientDisconnect:
                 raise ApiError(400, "request_interrupted", "The request was interrupted. Try again.") from None
@@ -63,3 +67,8 @@ class BoundedBodyRoute(APIRoute):
             return await handle(Request(request.scope, receive=receive))
 
         return bounded
+
+
+class FileBodyRoute(BoundedBodyRoute):
+    # A saved UTF-8 file map can expand when serialized with JSON escapes.
+    max_body_bytes = 512 * 1024

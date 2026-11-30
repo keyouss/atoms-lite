@@ -8,6 +8,7 @@ from sqlalchemy import Connection, func, insert, select, update
 from api.db import configured_database
 from api.http import ApiError, BoundedBodyRoute, require_origin
 from api.models import generation_runs, project_versions, projects
+from api.project_export import archive_name, export_archive
 from api.projects import Project, owned_project, project_detail
 from api.run_status import expire_runs
 from api.sessions import require_session
@@ -80,6 +81,18 @@ def get_version(project_id: UUID, version_id: UUID, request: Request, response: 
     with configured_database().connect() as connection:
         owned_project(connection, require_session(connection, request), project_id)
         return read_version(connection, project_id, version_id)
+
+
+@router.get("/{version_id}/export", response_class=Response)
+def export_version(project_id: UUID, version_id: UUID, request: Request) -> Response:
+    with configured_database().connect() as connection:
+        project = owned_project(connection, require_session(connection, request), project_id)
+        version = read_version(connection, project_id, version_id)
+    name = archive_name(project.name, version.version_number)
+    return Response(
+        export_archive(version.files), media_type="application/zip",
+        headers={"Cache-Control": "no-store", "Content-Disposition": f'attachment; filename="{name}"'},
+    )
 
 
 @router.post("/{version_id}/restore", dependencies=[Depends(require_origin)])

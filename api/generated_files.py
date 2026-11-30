@@ -30,7 +30,7 @@ def _byte_length(value: str) -> int:
     return len(value.encode("utf-8"))
 
 
-def _validate_path(path: str) -> None:
+def validate_workspace_path(path: str) -> None:
     if not path.startswith("/") or len(path) > 160:
         raise ValueError("Use a slash-prefixed path within the preview workspace.")
 
@@ -90,7 +90,7 @@ class GeneratedApp(BaseModel):
         path_keys: set[str] = set()
         total_bytes = 0
         for path, content in files.items():
-            _validate_path(path)
+            validate_workspace_path(path)
             key = path.casefold()
             if key in path_keys:
                 raise ValueError("The file map contains paths that differ only by case.")
@@ -118,14 +118,17 @@ def _reject_constant(_: str) -> None:
     raise ValueError("Non-JSON numeric constant.")
 
 
-def parse_generated_output(raw: str) -> GeneratedApp:
+def parse_model_json(raw: str) -> object:
     try:
         if _byte_length(raw) > MAX_MODEL_OUTPUT_BYTES:
             raise ValueError("The provider output exceeds the size limit.")
-        decoded = json.loads(raw, object_pairs_hook=_unique_object, parse_constant=_reject_constant)
+        return json.loads(raw, object_pairs_hook=_unique_object, parse_constant=_reject_constant)
     except (ValueError, RecursionError):
         raise GenerationError("generation_invalid_json", "The model did not return valid JSON.") from None
 
+
+def parse_generated_output(raw: str) -> GeneratedApp:
+    decoded = parse_model_json(raw)
     try:
         return GeneratedApp.model_validate(decoded)
     except ValidationError:
