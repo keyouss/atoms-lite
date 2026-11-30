@@ -5,6 +5,7 @@
 - **Status** — Workspace 2.0 has been tested locally with PostgreSQL and the configured model. The original deployment spike verified a local connection to Neon.
 - **Live demo** — Vercel verification is pending.
 - **Source** — [keyouss/atoms-lite](https://github.com/keyouss/atoms-lite)
+- **Implementation notes** — [Atoms Lite 2.0 实现说明](docs/IMPLEMENTATION_SUMMARY.md) covers design choices, verified features, and follow-up priorities.
 
 ## Product
 
